@@ -1,0 +1,119 @@
+"""Render map.png: temperature swing (record high - record low) filled over land.
+
+Station values from data/climate.json are spread over a global grid by
+inverse-distance weighting (IDW) on great-circle distance to the K nearest
+stations: exact at stations, never outside the range of nearby data, and fast.
+Oceans are masked with Natural Earth polygons.
+
+Usage: python scripts/render_map.py [--out map.png] [--res 0.15]
+"""
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+ROOT = Path(__file__).resolve().parent.parent
+EARTH_KM = 6371.0
+K, POWER = 12, 2
+FAR_KM = 1000           # grid cells farther than this from any station get a light hatch
+LO, HI = 10, 100        # swing (°C) range spread over the colour ramp, clamped
+# Daniel's spec: small swing blue-green -> large swing red, continuous.
+STOPS = ["#1a7fa8", "#2fae9a", "#a6d36a", "#f5d04c", "#f08a3a", "#d7301f", "#8c0d0d"]
+OCEAN = "#e6e8eb"
+
+
+def _xyz(lat, lon):
+    la, lo = np.radians(lat), np.radians(lon)
+    return np.column_stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)])
+
+
+def idw(lats, lons, vals, qlats, qlons, k=K, power=POWER, return_nearest_km=False):
+    """Interpolate vals at (qlats, qlons) from the k nearest stations, weight 1/d**power."""
+    vals = np.asarray(vals, float)
+    k = min(k, len(vals))
+    chord, idx = cKDTree(_xyz(lats, lons)).query(_xyz(qlats, qlons), k=k, workers=-1)
+    chord, idx = chord.reshape(-1, k), idx.reshape(-1, k)
+    ang = 2 * np.arcsin(np.clip(chord / 2, 0, 1))          # great-circle angle, radians
+    w = 1.0 / np.maximum(ang, 1e-12) ** power
+    out = (w * vals[idx]).sum(1) / w.sum(1)
+    hit = ang[:, 0] < 1e-9
+    out[hit] = vals[idx[hit, 0]]
+    return (out, ang[:, 0] * EARTH_KM) if return_nearest_km else out
+
+
+def render(out, res):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap, Normalize
+    import cartopy.crs as ccrs
+    import cartopy.feature as cfeature
+
+    data = json.loads((ROOT / "data" / "climate.json").read_text())
+    lats = np.array([p["lat"] for p in data])
+    lons = np.array([p["lon"] for p in data])
+    vals = np.array([p["swing_c"] for p in data])
+
+    glon = np.arange(-180 + res / 2, 180, res)
+    glat = np.arange(-90 + res / 2, 90, res)
+    LON, LAT = np.meshgrid(glon, glat)
+    grid, near = idw(lats, lons, vals, LAT.ravel(), LON.ravel(), return_nearest_km=True)
+    grid, near = grid.reshape(LAT.shape), near.reshape(LAT.shape)
+
+    cmap = LinearSegmentedColormap.from_list("swing", STOPS)
+    norm = Normalize(LO, HI, clip=True)
+    pc = ccrs.PlateCarree()
+
+    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 11, "hatch.linewidth": 0.35,
+                         "hatch.color": "#5c6166"})
+    fig = plt.figure(figsize=(12, 7.4), dpi=200, facecolor="white")
+    ax = fig.add_axes([0.005, 0.2, 0.99, 0.72], projection=ccrs.Robinson())
+    ax.set_global()
+    ax.imshow(grid, origin="lower", extent=(-180, 180, -90, 90), transform=pc, cmap=cmap, norm=norm,
+              interpolation="bilinear", regrid_shape=2400, zorder=1)
+    ax.contourf(glon, glat, near, levels=[FAR_KM, 1e9], colors="none", hatches=["////"],
+                transform=pc, zorder=2)
+    ax.add_feature(cfeature.OCEAN.with_scale("50m"), facecolor=OCEAN, edgecolor="none", zorder=3)
+    ax.add_feature(cfeature.LAKES.with_scale("50m"), facecolor=OCEAN, edgecolor="none", zorder=3)
+    ax.add_feature(cfeature.BORDERS.with_scale("50m"), edgecolor="white", linewidth=0.3, alpha=0.7, zorder=4)
+    ax.coastlines("50m", linewidth=0.35, color="#555b61", zorder=5)
+    ax.spines["geo"].set_edgecolor("#b8bec4")
+
+    fig.text(0.5, 0.955, "Temperature swing: record high minus record low", ha="center",
+             fontsize=17, weight="bold", color="#1f2328")
+
+    cax = fig.add_axes([0.3, 0.095, 0.4, 0.022])
+    cb = fig.colorbar(plt.cm.ScalarMappable(norm, cmap), cax=cax, orientation="horizontal", extend="both")
+    cb.set_ticks(range(LO, HI + 1, 15))
+    cb.outline.set_visible(False)
+    cax.tick_params(labelsize=10, colors="#1f2328")
+    fah = cax.secondary_xaxis("top", functions=(lambda c: c * 9 / 5, lambda f: f * 5 / 9))
+    fah.set_ticks(range(20, 181, 20))
+    fah.tick_params(labelsize=10, colors="#57606a")
+    cax.text(-0.06, -1.1, "°C", transform=cax.transAxes, ha="right", va="center", fontsize=11)
+    cax.text(-0.06, 2.1, "°F", transform=cax.transAxes, ha="right", va="center", fontsize=11, color="#57606a")
+
+    fig.text(0.5, 0.022,
+             f"Filled between {len(data):,} places (hatched: >{FAR_KM:,} km from any).  "
+             "Data: Wikipedia weather boxes, CC BY-SA 4.0.",
+             ha="center", fontsize=9, color="#57606a")
+
+    fig.savefig(out, dpi=200, metadata={"Software": None})
+    plt.close(fig)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--out", default=str(ROOT / "map.png"))
+    ap.add_argument("--res", type=float, default=0.15, help="grid step in degrees")
+    a = ap.parse_args()
+    t = time.time()
+    render(a.out, a.res)
+    print(f"wrote {a.out} in {time.time() - t:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

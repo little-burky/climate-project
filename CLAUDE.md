@@ -1,18 +1,22 @@
 # Climate Project
 
-Static Leaflet map of temperature swing (record high − record low) per place, data scraped from Wikipedia weather boxes. Owner: Daniel.
+Static picture (`map.png`) of temperature swing (record high − record low), filled over land by interpolating between places scraped from Wikipedia weather boxes. `index.html` just shows the PNG. Made for Derek; owner: Daniel.
 
 ## Conventions
-- On-page copy stays minimal: Daniel pays per word. Keep the one-line Wikipedia CC BY-SA credit.
-- Color direction is Daniel's spec: small swing blue-green, large swing red, continuous.
-- `data/climate.json` is committed so the site needs no build or server-side code.
+- On-page copy stays minimal: Daniel pays per word. Keep the one-line Wikipedia CC BY-SA credit (page and PNG footer).
+- Color direction is Daniel's spec: small swing blue-green, large swing red, continuous (`STOPS`, `LO`/`HI` in `scripts/render_map.py`).
+- `data/climate.json` and `map.png` are committed so GitHub Pages needs no build. After changing data or `render_map.py`, re-render and commit `map.png`.
+
+## Re-render
+`python scripts/render_map.py` (needs numpy, scipy, matplotlib, cartopy; ~30 s; output is byte-identical for the same input). Look at the PNG before committing. If the PNG size changes, update the `width`/`height` attributes on the `<img>` in `index.html`.
+- Interpolation: IDW on great-circle distance, 12 nearest places (`idw`). Exact at places, bounded by neighbours.
+- Oceans and lakes are drawn over the fill from Natural Earth 50m (cartopy downloads it on first use).
+- Land >1,000 km from any place (`FAR_KM`) is filled but lightly hatched.
 
 ## Data gotchas
 - Most articles hold their weather box in a sub-template (`{{Yakutsk weatherbox}}`, `{{Climate of X}}`); the fetcher follows these. Prose like "record high in 2019" is not a weather-box param.
 - Wikipedia rate-limits anonymous API use per IP (HTTP 429 + `retry-after`). Raw responses are cached in `cache/` (gitignored), so a rerun resumes where it stopped; `--minutes 0.5` rebuilds from cache alone.
 - State/county/"Geography of" pages are dropped (`is_region`): their records mix many stations and inflate the swing.
-- Carto basemaps now serve "API key required" tiles; the map uses keyless OSM tiles.
-- `index.html` fetches JSON, so view it over HTTP (`python3 -m http.server`), not file://.
 
 ## Tests
-`python3 -m unittest discover tests`
+`python3 -m unittest discover tests` (render tests skip unless numpy/scipy are installed).
