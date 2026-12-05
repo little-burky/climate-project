@@ -12,6 +12,9 @@ filled in over land between the ~10,000 places. Red = large swing, blue-green = 
 Re-render after updating the data:
 
     python scripts/render_map.py          # writes map.png; --res 0.3 for a quick draft
+    python scripts/render_map.py --overlay  # writes zoom/overlay.png + zoom/places.js (~45 s)
+
+`zoom/index.html` is a zoomable prototype: the same fill over OpenStreetMap (Leaflet), with optional dots.
 
 Method: inverse-distance weighting on great-circle distance to the 12 nearest places, so each place keeps its own value and the fill never leaves the range of nearby data. Land more than 1,000 km from any place (parts of Antarctica) is still filled, but lightly hatched.
 

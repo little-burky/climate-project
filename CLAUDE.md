@@ -9,6 +9,7 @@ Static picture (`map.png`) of temperature swing (record high − record low), fi
 
 ## Re-render
 `python scripts/render_map.py` (needs numpy, scipy, matplotlib, cartopy; ~30 s; output is byte-identical for the same input). Look at the PNG before committing. If the PNG size changes, update the `width`/`height` attributes on the `<img>` in `index.html`.
+- Zoomable prototype `zoom/index.html` (Leaflet + OSM tiles; Carto basemaps now need a key): `python scripts/render_map.py --overlay` writes `zoom/overlay.png` (4096² Web Mercator, transparent ocean, same colours) and `zoom/places.js` (dots + scale). Re-run and commit them whenever you re-render `map.png`.
 - Interpolation: IDW on great-circle distance, 12 nearest places (`idw`). Exact at places, bounded by neighbours.
 - Oceans and lakes are drawn over the fill from Natural Earth 50m (cartopy downloads it on first use).
 - Land >1,000 km from any place (`FAR_KM`) is filled but lightly hatched.

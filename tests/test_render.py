@@ -67,5 +67,33 @@ class ColourScale(unittest.TestCase):
         self.assertLess(self.rgb(105).sum(), self.rgb(87).sum())
 
 
+@unittest.skipIf(render is None, "render_map needs numpy and scipy")
+class MercatorRows(unittest.TestCase):
+    """Overlay rows must sit where Leaflet's Web Mercator puts them (bounds +-85.0511)."""
+
+    def test_rows_span_web_mercator_top_to_bottom(self):
+        lat = render.mercator_row_lats(4)
+        self.assertTrue(np.all(np.diff(lat) < 0))                   # north first, like an image
+        np.testing.assert_allclose(lat, -lat[::-1], atol=1e-9)      # symmetric about the equator
+        # 4 rows over y in [-pi, pi]: centres at y = 3pi/4, pi/4 -> lat = 2*atan(e^y) - 90
+        np.testing.assert_allclose(lat[:2], [79.17133, 40.97990], atol=1e-4)
+
+
+@unittest.skipIf(render is None, "render_map needs numpy and scipy")
+class OverlayPixels(unittest.TestCase):
+    def test_ocean_clear_land_coloured_like_map_png(self):
+        grid = np.array([[30.0, 90.0], [60.0, 60.0]])
+        land = np.array([[True, True], [False, True]])
+        near = np.zeros_like(grid)
+        px = render.overlay_pixels(grid, near, land)
+        self.assertEqual(px.shape, (2, 2, 4))
+        self.assertEqual(px.dtype, np.uint8)
+        self.assertEqual(px[1, 0, 3], 0)                            # ocean transparent
+        cmap, norm = render.colour_scale()
+        for (r, c), v in {(0, 0): 30.0, (0, 1): 90.0, (1, 1): 60.0}.items():
+            want = np.round(np.array(cmap(norm(v))) * 255)
+            np.testing.assert_allclose(px[r, c], want, atol=1)       # same colour, opaque
+
+
 if __name__ == "__main__":
     unittest.main()
