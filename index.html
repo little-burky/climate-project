@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Temperature Swing Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, sans-serif; color: #1f2328; }
+  #map { position: absolute; inset: 0; }
+  .panel { background: rgba(255,255,255,.94); padding: 8px 12px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+  .title { font-size: 18px; font-weight: 600; margin: 0; }
+  .sub { color: #57606a; font-size: 12px; }
+  .legend .bar { width: 240px; height: 12px; border-radius: 3px; margin: 6px 0 2px; }
+  .legend .ticks { display: flex; justify-content: space-between; width: 240px; font-size: 12px; color: #57606a; }
+  .unit button { border: 1px solid #d0d7de; background: #fff; padding: 2px 8px; cursor: pointer; font: inherit; }
+  .unit button.on { background: #1f2328; color: #fff; border-color: #1f2328; }
+  .tip b { font-size: 13px; }
+  .leaflet-control-attribution { font-size: 11px; }
+  .leaflet-tile-pane { filter: grayscale(.7) brightness(1.05); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// Continuous ramp: small swing (blue-green) -> large swing (red).
+const STOPS = ["#1a7fa8", "#2fae9a", "#a6d36a", "#f5d04c", "#f08a3a", "#d7301f", "#8c0d0d"];
+const LO = 10, HI = 100; // swing range in °C mapped onto the ramp (clamped)
+
+function hex(h) { return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function color(swing) {
+  const t = Math.min(1, Math.max(0, (swing - LO) / (HI - LO))) * (STOPS.length - 1);
+  const i = Math.min(STOPS.length - 2, Math.floor(t)), f = t - i;
+  const a = hex(STOPS[i]), b = hex(STOPS[i + 1]);
+  return "rgb(" + a.map((v, k) => Math.round(v + (b[k] - v) * f)).join(",") + ")";
+}
+
+let unit = "C";
+const temp = c => unit === "C" ? c.toFixed(1) + " °C" : (c * 9 / 5 + 32).toFixed(1) + " °F";
+const diff = c => unit === "C" ? c.toFixed(1) + " °C" : (c * 9 / 5).toFixed(1) + " °F";
+const esc = s => s.replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+
+const map = L.map("map", { preferCanvas: true, worldCopyJump: true, minZoom: 2 }).setView([25, 10], 2);
+// OSM standard tiles: keyless (Carto basemaps now return "API key required" tiles).
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 12,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · Data: <a href="https://en.wikipedia.org/">Wikipedia</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA</a>)'
+}).addTo(map);
+
+const head = L.control({ position: "topleft" });
+head.onAdd = () => {
+  const d = L.DomUtil.create("div", "panel");
+  d.innerHTML = '<p class="title">Record high minus record low</p><div class="sub" id="count"></div>';
+  return d;
+};
+head.addTo(map);
+map.zoomControl.setPosition("bottomleft");
+
+const legend = L.control({ position: "bottomright" });
+legend.onAdd = () => {
+  const d = L.DomUtil.create("div", "panel legend");
+  L.DomEvent.disableClickPropagation(d);
+  d.innerHTML = '<div class="unit">Swing <button data-u="C" class="on">°C</button><button data-u="F">°F</button></div>' +
+    '<div class="bar" style="background:linear-gradient(to right,' + STOPS.join(",") + ')"></div><div class="ticks" id="ticks"></div>';
+  d.querySelectorAll("button").forEach(b => b.onclick = () => setUnit(b.dataset.u));
+  return d;
+};
+legend.addTo(map);
+
+function drawTicks() {
+  const vals = [LO, 25, 40, 55, 70, 85, HI];
+  document.getElementById("ticks").innerHTML = vals.map((v, i) => {
+    const n = unit === "C" ? v : Math.round(v * 9 / 5);
+    return "<span>" + (i === 0 ? "≤" : i === vals.length - 1 ? "≥" : "") + n + "°</span>";
+  }).join("");
+}
+
+let layers = [];
+function tip(p) {
+  return '<div class="tip"><b>' + esc(p.name) + "</b><br>Swing: <b>" + diff(p.swing_c) + "</b><br>Record high: " +
+    temp(p.record_high_c) + "<br>Record low: " + temp(p.record_low_c) + "</div>";
+}
+function setUnit(u) {
+  unit = u;
+  document.querySelectorAll(".unit button").forEach(b => b.classList.toggle("on", b.dataset.u === u));
+  drawTicks();
+  layers.forEach(([m, p]) => { m.setTooltipContent(tip(p)); m.setPopupContent(popup(p)); });
+}
+function popup(p) {
+  return tip(p) + '<a href="' + esc(p.url) + '" target="_blank" rel="noopener">Wikipedia →</a>';
+}
+
+drawTicks();
+fetch("data/climate.json").then(r => r.json()).then(data => {
+  data.sort((a, b) => a.swing_c - b.swing_c); // big swings drawn on top
+  for (const p of data) {
+    const m = L.circleMarker([p.lat, p.lon], {
+      radius: 4.5, weight: 0.6, color: "#ffffff", opacity: 0.9, fillColor: color(p.swing_c), fillOpacity: 0.9
+    }).bindTooltip(tip(p), { direction: "top" }).bindPopup(popup(p)).addTo(map);
+    layers.push([m, p]);
+  }
+  document.getElementById("count").textContent = data.length.toLocaleString() + " places · hover a dot";
+});
+</script>
+</body>
+</html>

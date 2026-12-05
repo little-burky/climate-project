@@ -1,0 +1,4 @@
+cache/
+cache_fetch.log
+__pycache__/
+shot*.png
