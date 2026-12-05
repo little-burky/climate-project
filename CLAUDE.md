@@ -4,7 +4,7 @@ Static picture (`map.png`) of temperature swing (record high − record low), fi
 
 ## Conventions
 - On-page copy stays minimal: Daniel pays per word. Keep the one-line Wikipedia CC BY-SA credit (page and PNG footer).
-- Color direction is Daniel's spec: small swing blue-green, large swing red, continuous (`STOPS`, `LO`/`HI` in `scripts/render_map.py`).
+- Color direction is Daniel's spec: small swing blue-green, large swing red. Derek's request: hard orange→red step at `BREAK` (86 °C, northern South Dakota's swing) so it groups with Canada/Siberia; below it, blue-green→orange spread over the lower-48 range (`STOPS`, `LO`/`HI`, `BREAK` in `scripts/render_map.py`).
 - `data/climate.json` and `map.png` are committed so GitHub Pages needs no build. After changing data or `render_map.py`, re-render and commit `map.png`.
 
 ## Re-render

@@ -19,10 +19,23 @@ ROOT = Path(__file__).resolve().parent.parent
 EARTH_KM = 6371.0
 K, POWER = 12, 2
 FAR_KM = 1000           # grid cells farther than this from any station get a light hatch
-LO, HI = 10, 100        # swing (°C) range spread over the colour ramp, clamped
-# Daniel's spec: small swing blue-green -> large swing red, continuous.
-STOPS = ["#1a7fa8", "#2fae9a", "#a6d36a", "#f5d04c", "#f08a3a", "#d7301f", "#8c0d0d"]
+LO, HI = 20, 105        # swing (°C) range of the colour ramp, clamped
+# Derek: hard orange -> red step at northern South Dakota's swing, so it groups with Canada
+# and Siberia while the rest of the US spreads over blue-green..orange below it.
+BREAK = 86
+# Daniel's spec: small swing blue-green -> large swing red. (swing °C, colour); repeated BREAK = hard step.
+STOPS = [(LO, "#253f8f"), (35, "#1a7fa8"), (52, "#2fae9a"), (63, "#a6d36a"), (72, "#f5d04c"), (79, "#fba63a"),
+         (BREAK, "#ee7a26"), (BREAK, "#c8161e"), (HI, "#5c000b")]
 OCEAN = "#e6e8eb"
+
+
+def colour_scale():
+    """(cmap, norm) mapping swing °C to colour: continuous ramp with a hard step at BREAK."""
+    from matplotlib.colors import LinearSegmentedColormap, Normalize
+    stops = [((s - LO) / (HI - LO), c) for s, c in STOPS]
+    # One lookup entry per 0.1 °C, so the step lands at BREAK to within 0.1 °C.
+    cmap = LinearSegmentedColormap.from_list("swing", stops, N=10 * (HI - LO))
+    return cmap, Normalize(LO, HI, clip=True)
 
 
 def _xyz(lat, lon):
@@ -48,7 +61,6 @@ def render(out, res):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.colors import LinearSegmentedColormap, Normalize
     import cartopy.crs as ccrs
     import cartopy.feature as cfeature
 
@@ -63,8 +75,7 @@ def render(out, res):
     grid, near = idw(lats, lons, vals, LAT.ravel(), LON.ravel(), return_nearest_km=True)
     grid, near = grid.reshape(LAT.shape), near.reshape(LAT.shape)
 
-    cmap = LinearSegmentedColormap.from_list("swing", STOPS)
-    norm = Normalize(LO, HI, clip=True)
+    cmap, norm = colour_scale()
     pc = ccrs.PlateCarree()
 
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 11, "hatch.linewidth": 0.35,
@@ -87,11 +98,15 @@ def render(out, res):
 
     cax = fig.add_axes([0.3, 0.095, 0.4, 0.022])
     cb = fig.colorbar(plt.cm.ScalarMappable(norm, cmap), cax=cax, orientation="horizontal", extend="both")
-    cb.set_ticks(range(LO, HI + 1, 15))
+    cb.set_ticks([*range(LO, BREAK - 5, 15), BREAK, HI])
     cb.outline.set_visible(False)
+    cax.axvline(BREAK, color="#1f2328", linewidth=1.2)
     cax.tick_params(labelsize=10, colors="#1f2328")
+    for t, lab in zip(cb.get_ticks(), cax.get_xticklabels()):
+        if t == BREAK:
+            lab.set_fontweight("bold")
     fah = cax.secondary_xaxis("top", functions=(lambda c: c * 9 / 5, lambda f: f * 5 / 9))
-    fah.set_ticks(range(20, 181, 20))
+    fah.set_ticks(range(40, 181, 20))
     fah.tick_params(labelsize=10, colors="#57606a")
     cax.text(-0.06, -1.1, "°C", transform=cax.transAxes, ha="right", va="center", fontsize=11)
     cax.text(-0.06, 2.1, "°F", transform=cax.transAxes, ha="right", va="center", fontsize=11, color="#57606a")

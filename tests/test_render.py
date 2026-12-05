@@ -33,5 +33,39 @@ class Idw(unittest.TestCase):
         self.assertLess(out[0], 20.0)             # -179.5 is next to 179, far from 0
 
 
+@unittest.skipIf(render is None, "render_map needs numpy and scipy")
+class ColourScale(unittest.TestCase):
+    """Derek: hard orange->red jump at northern South Dakota's swing (~86 °C)."""
+
+    def rgb(self, swing):
+        cmap, norm = render.colour_scale()
+        return np.array(cmap(norm(swing))[:3])
+
+    def is_red(self, c):
+        return c[0] > 0.5 and c[1] < 0.25 and c[2] < 0.25
+
+    def test_hard_step_orange_to_red_at_break(self):
+        below, above = self.rgb(85.95), self.rgb(86.05)
+        self.assertFalse(self.is_red(below), below)
+        self.assertGreater(below[1], 0.45, below)       # orange keeps plenty of green
+        self.assertTrue(self.is_red(above), above)
+        self.assertGreater(below[1] - above[1], 0.25)   # a jump, not a blend
+
+    def test_aberdeen_red_sioux_falls_not(self):
+        self.assertTrue(self.is_red(self.rgb(89.4)))    # Aberdeen SD
+        self.assertFalse(self.is_red(self.rgb(84.4)))   # Sioux Falls SD
+
+    def test_us_range_below_break_gets_distinct_colours(self):
+        cols = [self.rgb(s) for s in (45, 60, 70, 78, 84)]
+        for a, b in zip(cols, cols[1:]):
+            self.assertGreater(np.abs(a - b).sum(), 0.15, (a, b))
+        self.assertFalse(any(self.is_red(c) for c in cols))
+
+    def test_small_swing_blue_green_bigger_red_darker(self):
+        lo = self.rgb(35)
+        self.assertGreater(lo[2], lo[0])                 # blue-green end
+        self.assertLess(self.rgb(105).sum(), self.rgb(87).sum())
+
+
 if __name__ == "__main__":
     unittest.main()
