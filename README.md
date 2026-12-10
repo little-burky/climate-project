@@ -16,6 +16,8 @@ Re-render after updating the data:
 
 `zoom/index.html` is a zoomable prototype: the same fill over OpenStreetMap (Leaflet), with optional dots.
 
+`average/` (picture) and `average/zoom/` repeat both for the average swing: warmest month's average high minus coldest month's average low (`data/climate_avg.json`, places with all 12 months). Rebuild data from cache with `python3 scripts/fetch_wikipedia.py --cache-only`; render with `--metric avg` (plus `--overlay` for the zoom files).
+
 Method: inverse-distance weighting on great-circle distance to the 12 nearest places, so each place keeps its own value and the fill never leaves the range of nearby data. Land more than 1,000 km from any place (parts of Antarctica) is still filled, but lightly hatched.
 
 Tests: `python3 -m unittest discover tests` (render tests skip without numpy/scipy).
