@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Average Temperature Swing Map (zoomable)</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="places.js"></script>
+<style>
+  html, body, #map { height: 100%; margin: 0; }
+  body { font: 13px/1.4 system-ui, sans-serif; color: #1f2328; }
+  .box { background: rgba(255,255,255,.92); padding: 6px 9px; border-radius: 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .box a { color: #0969da; }
+  .legend { width: 220px; }
+  .legend b { display: block; margin-bottom: 4px; }
+  .bar { height: 10px; border-radius: 2px; }
+  .ticks { position: relative; height: 15px; font-size: 11px; }
+  .ticks span { position: absolute; transform: translateX(-50%); }
+  .ticks .brk { font-weight: bold; }
+  .legend label { display: block; margin-top: 4px; cursor: pointer; }
+  @media (max-width: 600px) { .legend { width: 170px; } .leaflet-bottom.leaflet-left { bottom: 40px; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script>
+// Same as ../../zoom/index.html, for the average swing (warmest-month average high - coldest-month average low).
+const S = window.SWING_SCALE, PLACES = window.PLACES;
+const map = L.map("map", { worldCopyJump: true, minZoom: 2, maxZoom: 8, preferCanvas: true }).setView([30, 10], 2);
+// OSM standard tiles (Carto's basemaps now need an API key). Names are baked into the tiles,
+// so the fill stays semi-transparent for them to show through.
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+}).addTo(map);
+const FILL_OPACITY = 0.6;
+for (const dx of [-360, 0, 360]) {   // copies so the repeated worlds beside the main one are filled too
+  L.imageOverlay("overlay.png", [[-85.0511287798, -180 + dx], [85.0511287798, 180 + dx]], {
+    opacity: FILL_OPACITY,
+    attribution: dx ? "" : 'Data: Wikipedia weather boxes, <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>'
+  }).addTo(map);
+}
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const dots = L.layerGroup(PLACES.map(p => L.circleMarker([p.lat, p.lon], {
+    radius: 3, weight: 1, color: "#1f2328", fillColor: "#fff", fillOpacity: 0.8
+  }).bindTooltip(info(p)).bindPopup(info(p))));   // popup = tap target for the link on mobile
+function info(p) {
+  return `<b>${esc(p.name)}</b><br>Warmest-month avg high ${p.avg_high_c} °C<br>Coldest-month avg low ${p.avg_low_c} °C<br>Swing <b>${p.avg_swing_c} °C</b><br>
+    <a href="${esc(p.url)}" target="_blank" rel="noopener">Wikipedia</a>`;
+}
+
+const pct = v => (100 * (v - S.lo) / (S.hi - S.lo)).toFixed(2) + "%";
+const legend = L.control({ position: "bottomleft" });
+legend.onAdd = () => {
+  const d = L.DomUtil.create("div", "box legend");
+  const ticks = [5, 15, 25, 35, S.break, S.hi];
+  d.innerHTML = `<b>Warmest-month avg high − coldest-month avg low (°C)</b>
+    <div class="bar" style="opacity:${FILL_OPACITY};background:linear-gradient(to right,${S.stops.map(([v, c]) => `${c} ${pct(v)}`).join(",")})"></div>
+    <div class="ticks">${ticks.map(t => `<span class="${t === S.break ? "brk" : ""}" style="left:${pct(t)}">${t}</span>`).join("")}</div>
+    <label><input type="checkbox" id="dots"> Show places (${PLACES.length.toLocaleString()})</label>
+    <a href="../">Static picture</a> · <a href="../../zoom/">Record version</a>`;
+  L.DomEvent.disableClickPropagation(d);
+  d.querySelector("#dots").onchange = e => e.target.checked ? dots.addTo(map) : dots.remove();
+  return d;
+};
+legend.addTo(map);
+</script>
+</body>
+</html>

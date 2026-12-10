@@ -41,6 +41,28 @@ class ParseRecords(unittest.TestCase):
         self.assertEqual(fw.parse_records(text), (30.0, 10.0))
 
 
+class ParseAverages(unittest.TestCase):
+    """Average swing: warmest month's mean high minus coldest month's mean low (not the year column)."""
+    MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+    def box(self, highs, lows, unit="C"):
+        rows = [f"| {m} high {unit} = {h}\n| {m} low {unit} = {lo}" for m, h, lo in zip(self.MON, highs, lows)]
+        return "{{Weather box\n| year high C = 99\n| year low C = -99\n" + "\n".join(rows) + "\n}}"
+
+    def test_warmest_high_minus_coldest_low_and_fahrenheit(self):
+        highs = [-38.6, -33, -20, -5, 9, 20, 25.5, 21, 9, -8, -27, -36]
+        lows = [-45.3, -42, -33, -16, 0, 9, 12, 8, 0, -16, -35, -43]
+        self.assertEqual(fw.parse_averages(self.box(highs, lows)), (25.5, -45.3))
+        self.assertEqual(fw.parse_averages(self.box([50] * 6 + [104] * 6, [-40] * 6 + [41] * 6, "F")),
+                         (40.0, -40.0))
+        mixed = self.box(highs, lows).replace(" low C =", " low F =")   # unit chosen per kind, like records
+        self.assertEqual(fw.parse_averages(mixed), (25.5, -42.9))
+
+    def test_missing_month_skips_place(self):
+        text = self.box([30] * 12, [20] * 12).replace("| Mar low C = 20\n", "")
+        self.assertEqual(fw.parse_averages(text), (None, None))
+
+
 class MakeRecord(unittest.TestCase):
     def test_builds_record_with_swing_and_url(self):
         r = fw.make_record("Yakutsk", 62.03, 129.73, 38.4, -64.4)

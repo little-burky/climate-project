@@ -13,11 +13,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / "cache"
 OUT = ROOT / "data" / "climate.json"
+OUT_AVG = ROOT / "data" / "climate_avg.json"
 API = "https://en.wikipedia.org/w/api.php"
 UA = "ClimateSwingMap/1.0 (static educational map; github.com/little-burky/climate-project)"
 ARTICLE_SECONDS = 25 * 60  # plus TEMPLATE_SECONDS = ~30 min total
 TEMPLATE_SECONDS = 5 * 60
 DELAY = 1.0  # anonymous API use is rate-limited per IP; 0.3 s tripped HTTP 429
+CACHE_ONLY = False  # --cache-only: stop at the first uncached request instead of fetching
+
+
+class CacheMiss(Exception):
+    pass
 
 
 def api(params):
@@ -27,6 +33,8 @@ def api(params):
     path = CACHE / (hashlib.sha1(query.encode()).hexdigest() + ".json")
     if path.exists():
         return json.loads(path.read_text())
+    if CACHE_ONLY:
+        raise CacheMiss(query[:80])
     for attempt in range(8):
         wait = 5 * (attempt + 1)
         try:
@@ -92,6 +100,27 @@ def parse_records(text):
     return tuple(out)
 
 
+def parse_averages(text):
+    """(warmest month's mean high, coldest month's mean low) in C from the first weather box,
+    or (None, None) unless all 12 months have both. Like records, each kind uses C params, else F."""
+    box = _first_box(text)
+    out = []
+    for kind, pick in (("high", max), ("low", min)):
+        for unit in ("C", "F"):
+            vals = []
+            for mon in MONTHS.split("|"):
+                m = re.search(r"\|\s*" + mon + r"\s+" + kind + r"\s+" + unit + r"\s*=\s*" + NUM, box, re.I)
+                if m:
+                    v = _num(m.group(1))
+                    vals.append(v if unit == "C" else round((v - 32) * 5 / 9, 1))
+            if len(vals) == 12:
+                out.append(pick(vals))
+                break
+        else:
+            return None, None
+    return tuple(out)
+
+
 US_STATES = set("""Alabama Alaska Arizona Arkansas California Colorado Connecticut Delaware Florida Georgia
 Hawaii Idaho Illinois Indiana Iowa Kansas Kentucky Louisiana Maine Maryland Massachusetts Michigan Minnesota
 Mississippi Missouri Montana Nebraska Nevada Ohio Oklahoma Oregon Pennsylvania Tennessee Texas Utah Vermont
@@ -123,6 +152,15 @@ def make_record(name, lat, lon, high, low):
         "swing_c": swing,
         "url": "https://en.wikipedia.org/wiki/" + urllib.parse.quote(name.replace(" ", "_")),
     }
+
+
+def make_avg_record(name, lat, lon, high, low):
+    """Like make_record, for the average swing (warmest-month mean high - coldest-month mean low)."""
+    r = make_record(name, lat, lon, high, low)
+    if r is None:
+        return None
+    return {"name": r["name"], "lat": r["lat"], "lon": r["lon"], "avg_high_c": high, "avg_low_c": low,
+            "avg_swing_c": r["swing_c"], "url": r["url"]}
 
 
 def climate_templates(text):
@@ -188,16 +226,28 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--minutes", type=float, default=ARTICLE_SECONDS / 60,
                     help="article-phase budget; cached batches cost ~nothing, so a rerun resumes")
-    article_seconds = ap.parse_args().minutes * 60
+    ap.add_argument("--cache-only", action="store_true", help="no network: stop at the first uncached request")
+    a = ap.parse_args()
+    global CACHE_ONLY
+    CACHE_ONLY = a.cache_only
+    article_seconds = a.minutes * 60
     start = time.time()
     titles = embedded_titles()
     print(len(titles), "candidate pages", file=sys.stderr)
-    records, pending = {}, {}  # pending: template title -> [(article, coord)]
+    records, pending, avgs = {}, {}, {}  # pending: template title -> [(article, coord)]
     for i, batch in enumerate(batches(titles)):
         if time.time() - start > article_seconds:
             print("time cap hit at batch", i, file=sys.stderr)
             break
-        for title, text, coord in fetch_pages(batch):
+        try:
+            pages = list(fetch_pages(batch))
+        except CacheMiss:
+            print("cache ends at batch", i, file=sys.stderr)
+            break
+        for title, text, coord in pages:
+            rec = make_avg_record(title, *(coord or (None, None)), *parse_averages(text))
+            if rec:
+                avgs[title] = rec
             high, low = parse_records(text)
             if high is not None and low is not None:
                 rec = make_record(title, *(coord or (None, None)), high, low)
@@ -215,9 +265,18 @@ def main():
         if time.time() - start > TEMPLATE_SECONDS:
             print("time cap hit in templates at batch", i, file=sys.stderr)
             break
-        for title, text, _ in fetch_pages(batch, coords=False):
+        try:
+            pages = list(fetch_pages(batch, coords=False))
+        except CacheMiss:
+            print("cache ends in templates at batch", i, file=sys.stderr)
+            break
+        for title, text, _ in pages:
             high, low = parse_records(text)
+            avg = parse_averages(text)
             for article, coord in pending.get(title, []):
+                rec = None if article in avgs else make_avg_record(article, *coord, *avg)
+                if rec:
+                    avgs[article] = rec
                 if article in records:
                     continue
                 rec = make_record(article, *coord, high, low)
@@ -229,6 +288,9 @@ def main():
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
     print(len(out), "records written to", OUT, file=sys.stderr)
+    out = sorted(avgs.values(), key=lambda r: r["name"])
+    OUT_AVG.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+    print(len(out), "average-swing records written to", OUT_AVG, file=sys.stderr)
 
 
 if __name__ == "__main__":
